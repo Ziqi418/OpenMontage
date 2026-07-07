@@ -48,7 +48,9 @@ class VideoUnderstand(BaseTool):
 
     dependencies = ["python:transformers", "python:torch"]
     install_instructions = (
-        "pip install transformers torch  # For CLIP/BLIP-2 visual understanding"
+        "pip install transformers torch einops  # For CLIP/BLIP-2/Florence-2 visual understanding\n"
+        "# Florence-2 requires transformers>=4.45,<5.0 and einops\n"
+        "# Florence-2 uses trust_remote_code — pin model revision for security"
     )
     agent_skills = ["video-understand"]
 
@@ -83,7 +85,7 @@ class VideoUnderstand(BaseTool):
             },
             "model": {
                 "type": "string",
-                "enum": ["clip", "blip2", "llava"],
+                "enum": ["clip", "blip2", "llava", "florence2"],
                 "default": "clip",
                 "description": "Which vision-language model to use",
             },
@@ -372,7 +374,15 @@ class VideoUnderstand(BaseTool):
             AutoModelForCausalLM,
         )
 
-        device = "cuda" if torch.cuda.is_available() else "cpu"
+        if torch.cuda.is_available():
+            device = "cuda"
+        elif torch.backends.mps.is_available():
+            device = "mps"
+        else:
+            device = "cpu"
+
+        # float16 is supported on cuda and mps; cpu uses float32
+        dtype = torch.float16 if device in ("cuda", "mps") else torch.float32
 
         if model_name == "clip":
             model_id = "openai/clip-vit-base-patch32"
@@ -384,7 +394,7 @@ class VideoUnderstand(BaseTool):
             model_id = "Salesforce/blip2-opt-2.7b"
             processor = Blip2Processor.from_pretrained(model_id)
             model = Blip2ForConditionalGeneration.from_pretrained(
-                model_id, torch_dtype=torch.float16 if device == "cuda" else torch.float32
+                model_id, torch_dtype=dtype
             ).to(device)
             return model, processor, device
 
@@ -392,11 +402,37 @@ class VideoUnderstand(BaseTool):
             model_id = "llava-hf/llava-1.5-7b-hf"
             processor = AutoProcessor.from_pretrained(model_id)
             model = AutoModelForCausalLM.from_pretrained(
-                model_id, torch_dtype=torch.float16 if device == "cuda" else torch.float32
+                model_id, torch_dtype=dtype
             ).to(device)
             return model, processor, device
 
+        if model_name == "florence2":
+            return self._load_florence2(device, dtype)
+
         raise ValueError(f"Unknown model: {model_name}")
+
+    def _load_florence2(self, device: str, dtype: "torch.dtype"):
+        """Load Florence-2 model via AutoModelForCausalLM (trust_remote_code).
+
+        Florence-2 is not natively exported from transformers in versions
+        compatible with its remote code (4.45–4.55). We load it via
+        AutoModelForCausalLM with trust_remote_code=True.
+
+        Security note: trust_remote_code executes model-repo Python code.
+        Pin the model revision when possible and only use trusted repos.
+        """
+        import torch
+        from transformers import AutoProcessor, AutoModelForCausalLM
+
+        model_id = "microsoft/Florence-2-base"
+        processor = AutoProcessor.from_pretrained(model_id, trust_remote_code=True)
+        model = AutoModelForCausalLM.from_pretrained(
+            model_id,
+            trust_remote_code=True,
+            torch_dtype=dtype,
+        ).to(device)
+        model.eval()
+        return model, processor, device
 
     def _analyze_describe(
         self, frames: list, model_name: str
@@ -440,6 +476,39 @@ class VideoUnderstand(BaseTool):
                 caption = processor.batch_decode(
                     generated_ids, skip_special_tokens=True
                 )[0].strip()
+                results.append({
+                    "frame_index": i,
+                    "description": caption,
+                })
+
+            elif model_name == "florence2":
+                # Florence-2 uses task prompts like <CAPTION>, <DETAILED_CAPTION>
+                task_prompt = "<CAPTION>"
+                inputs = processor(
+                    images=img, text=task_prompt, return_tensors="pt"
+                ).to(device)
+                # Move pixel_values to model dtype for mps/cuda
+                if device in ("cuda", "mps"):
+                    inputs["pixel_values"] = inputs["pixel_values"].to(
+                        next(model.parameters()).dtype
+                    )
+                with torch.no_grad():
+                    generated_ids = model.generate(
+                        input_ids=inputs["input_ids"],
+                        pixel_values=inputs["pixel_values"],
+                        max_new_tokens=128,
+                        num_beams=3,
+                        do_sample=False,
+                    )
+                raw_text = processor.batch_decode(
+                    generated_ids, skip_special_tokens=False
+                )[0]
+                parsed = processor.post_process_generation(
+                    raw_text, task=task_prompt,
+                    image_size=(img.width, img.height),
+                )
+                # post_process_generation returns a dict like {"<CAPTION>": "..."}
+                caption = parsed.get(task_prompt, str(parsed)) if isinstance(parsed, dict) else str(parsed)
                 results.append({
                     "frame_index": i,
                     "description": caption,

@@ -97,3 +97,6 @@ venv/
 
 # Backlot local cache (thumbnails)
 .backlot/
+
+# Model lab (local vision model evaluation — experimental, not part of repo)
+model-lab/

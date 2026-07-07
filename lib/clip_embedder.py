@@ -47,6 +47,8 @@ def _load() -> None:
     from transformers import CLIPModel, CLIPProcessor  # type: ignore
 
     _DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+    if _DEVICE == "cpu" and torch.backends.mps.is_available():
+        _DEVICE = "mps"
     _PROCESSOR = CLIPProcessor.from_pretrained(_MODEL_ID)
     _MODEL = CLIPModel.from_pretrained(_MODEL_ID).to(_DEVICE)
     _MODEL.eval()
