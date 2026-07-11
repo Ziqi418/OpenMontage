@@ -84,7 +84,13 @@ def embed_images(image_paths: Sequence[Union[str, Path]]) -> np.ndarray:
 
     inputs = _PROCESSOR(images=images, return_tensors="pt").to(_DEVICE)
     with torch.no_grad():
-        features = _MODEL.get_image_features(**inputs)
+        output = _MODEL.get_image_features(**inputs)
+    # Handle both raw tensor (older transformers) and
+    # BaseModelOutputWithPooling (newer transformers)
+    if hasattr(output, "pooler_output"):
+        features = output.pooler_output
+    else:
+        features = output
     features = features / features.norm(dim=-1, keepdim=True).clamp_min(1e-8)
     arr = features.cpu().numpy().astype(np.float32, copy=False)
     # Close PIL handles to avoid leaking file handles on Windows
@@ -118,7 +124,13 @@ def embed_texts(texts: Sequence[str]) -> np.ndarray:
         max_length=77,
     ).to(_DEVICE)
     with torch.no_grad():
-        features = _MODEL.get_text_features(**inputs)
+        output = _MODEL.get_text_features(**inputs)
+    # Handle both raw tensor (older transformers) and
+    # BaseModelOutputWithPooling (newer transformers)
+    if hasattr(output, "pooler_output"):
+        features = output.pooler_output
+    else:
+        features = output
     features = features / features.norm(dim=-1, keepdim=True).clamp_min(1e-8)
     return features.cpu().numpy().astype(np.float32, copy=False)
 

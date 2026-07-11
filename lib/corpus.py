@@ -50,7 +50,7 @@ class ClipRecord:
     they know.
     """
     clip_id: str                       # unique within corpus: "<source>_<source_id>"
-    source: str                        # "pexels", "archive_org", "nasa", ...
+    source: str                        # "pexels", "archive_org", "nasa", "local", ...
     source_id: str
     source_url: str
     local_path: str                    # relative to corpus_dir
@@ -68,6 +68,22 @@ class ClipRecord:
     shot_type: str = ""                # wide/medium/close (optional, may be empty)
     time_of_day: str = ""              # day/golden/night (optional)
     added_at: float = 0.0              # unix timestamp
+
+    # ----- AI analysis (from Florence-2 / vision model) -----
+    caption: str = ""                   # Florence-2 <CAPTION>
+    detailed_caption: str = ""          # Florence-2 <DETAILED_CAPTION>
+    ocr_text: str = ""                  # OCR result (or "" if none)
+    objects: list[dict] = field(default_factory=list)
+        # [{"label": "person", "bbox": [x1,y1,x2,y2], "score": 0.95}, ...]
+    visual_style: str = ""              # "Minimalist", "Aerial, high-angle", ...
+    segment_type: str = ""              # "talking head", "B-roll", "product demo", ...
+    has_text: bool = False              # Frame contains readable text
+
+    # ----- Technical metadata (from probe) -----
+    fps: float = 0.0
+    codec: str = ""
+    audio_codec: str = ""
+    color_primaries: str = ""
 
 
 class Corpus:
