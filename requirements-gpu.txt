@@ -3,3 +3,11 @@
 torch>=2.0
 torchaudio>=2.0
 torchvision>=0.15
+
+# Florence-2 requires trust_remote_code — tested with transformers 4.49.0
+# transformers 5.x breaks Florence-2 remote code (config/model API changes)
+# Later 4.5x versions (4.55+) also have SDPA incompatibilities with the
+# cached Florence-2 remote code revision. Pin to 4.49.x for stability.
+transformers~=4.49.0
+einops
+accelerate
